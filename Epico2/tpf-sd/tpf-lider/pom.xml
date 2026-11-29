@@ -3,11 +3,9 @@
          xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
          xsi:schemaLocation="http://maven.apache.org/POM/4.0.0 http://maven.apache.org/xsd/maven-4.0.0.xsd">
     <modelVersion>4.0.0</modelVersion>
-
     <groupId>tpf</groupId>
-    <artifactId>tpf-lider</artifactId>
-    <version>1.0-SNAPSHOT</version>
-
+    <artifactId>tpf-replica</artifactId>
+    <version>1.0</version>
     <properties>
         <maven.compiler.source>17</maven.compiler.source>
         <maven.compiler.target>17</maven.compiler.target>
@@ -27,6 +25,16 @@
                 </exclusion>
             </exclusions>
         </dependency>
+            <dependency>
+        <groupId>org.java-websocket</groupId>
+        <artifactId>Java-WebSocket</artifactId>
+        <version>1.5.7</version>
+    </dependency>
+    <dependency>
+        <groupId>org.slf4j</groupId>
+        <artifactId>slf4j-simple</artifactId>
+        <version>2.0.13</version>
+    </dependency>
 
         <!-- Logger simples para a consola -->
         <dependency>
@@ -42,6 +50,17 @@
             <scope>test</scope>
         </dependency>
     </dependencies>
+        <dependency>
+        <groupId>org.java-websocket</groupId>
+        <artifactId>Java-WebSocket</artifactId>
+        <version>1.5.7</version>
+    </dependency>
+    <!-- opcional: sem isto o Java-WebSocket avisa que não há logger SLF4J -->
+    <dependency>
+        <groupId>org.slf4j</groupId>
+        <artifactId>slf4j-simple</artifactId>
+        <version>2.0.13</version>
+    </dependency>
 
     <build>
         <plugins>

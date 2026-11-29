@@ -15,15 +15,20 @@ import net.dv8tion.jda.api.interactions.commands.build.SubcommandData;
 import net.dv8tion.jda.api.requests.GatewayIntent;
 import java.nio.file.Path;
 import java.io.IOException;
+import java.util.concurrent.Executors;
+import java.util.concurrent.ScheduledExecutorService;
+
 
 import java.util.Set;
 
 public class LeaderBot extends ListenerAdapter {
 
     private final RegistoManager registoManager;
+    private final ReplicaRegistry replicas;
 
-    public LeaderBot(RegistoManager registoManager) {
+    public LeaderBot(RegistoManager registoManager, ReplicaRegistry replicas) {
         this.registoManager = registoManager;
+        this.replicas = replicas;
     }
 
     private static final String CANAL_ARQUIVO = "arquivo";
@@ -59,15 +64,25 @@ public class LeaderBot extends ListenerAdapter {
                     pastaDados.resolve("master.key")
             );
 
-            RegistoManager registoManager = new RegistoManager(
+                        RegistoManager registoManager = new RegistoManager(
                     pastaDados,
                     masterKey
             );
 
+            // Agendador partilhado e registo de réplicas
+            ScheduledExecutorService agendador = Executors.newScheduledThreadPool(2, r -> {
+                Thread t = new Thread(r, "hb-monitor");
+                t.setDaemon(true);
+                return t;
+            });
+            ReplicaRegistry replicas = new ReplicaRegistry(agendador, System.out::println);
+
             System.out.println("Armazenamento do líder inicializado com sucesso.");
 
-            // 3. Criar o bot com acesso ao RegistoManager
-            LeaderBot leaderBot = new LeaderBot(registoManager);
+            // 3. Criar o bot com acesso ao RegistoManager e ao registo de réplicas
+            LeaderBot leaderBot = new LeaderBot(registoManager, replicas);
+
+            
 
             // 4. Iniciar a ligação ao Discord
             JDA jda = JDABuilder.createDefault(token)
@@ -243,8 +258,18 @@ public class LeaderBot extends ListenerAdapter {
 
 
             case "estado" -> {
-                event.reply("`/estado` recebido — ainda não implementado").queue();
-            }
+                var vistas = replicas.snapshot();
+                if (vistas.isEmpty()) {
+                    event.reply("Nenhuma réplica conhecida.").queue();
+                    return;
+                }
+                StringBuilder sb = new StringBuilder();
+                for (var v : vistas) {
+                    sb.append("**").append(v.id()).append("** ").append(v.estado())
+                    .append(" — ").append(v.usados()).append("/").append(v.quota()).append(" bytes\n");
+                }
+                event.reply(sb.toString()).queue();
+                }
 
             case "config" -> {
                 String sub = event.getSubcommandName();
