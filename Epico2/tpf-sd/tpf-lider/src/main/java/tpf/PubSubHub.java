@@ -230,6 +230,8 @@ public final class PubSubHub extends WebSocketServer {
         if (existia) eventos.accept("REVOGADA " + id);
         return existia;
     }
+    public boolean estaRegistada(String id) { return chaveRegistada(id) != null; }
+    
 
     public boolean estaLigada(String id) { return ligacoes.containsKey(id); }
 
