@@ -93,6 +93,7 @@ public final class ReplicaRegistry {
      * Escolha + reserva numa única secção sincronizada. Sem isto, duas threads
      * podiam escolher a mesma réplica com o mesmo livre e ambas reservar,
      * ultrapassando a quota.
+     *  Escolha + reserva na MESMA secção synchronized: sem isto, duas threads escolhiam a mesma réplica com o mesmo livre e ultrapassavam a quota.
      */
     public synchronized List<String> reserveAndChoose(String chunkId, long tamanho,
                                                       int count, Set<String> exclude) {

@@ -14,6 +14,7 @@ import java.time.Instant;
 import java.util.*;
 import java.util.concurrent.*;
 import java.util.stream.Stream;
+import java.time.Duration;
 
 public final class ReplicaService implements WebSocket.Listener {
 
@@ -130,12 +131,22 @@ public final class ReplicaService implements WebSocket.Listener {
 
     // ================= ligação e backoff =================
 
+    private static final HttpClient CLIENTE = HttpClient.newBuilder()
+        .version(HttpClient.Version.HTTP_1_1)
+        .connectTimeout(Duration.ofSeconds(5))
+        .build();
     void ligar() {
-        evento("A LIGAR " + url);
-        HttpClient.newHttpClient().newWebSocketBuilder()
-                .buildAsync(URI.create(url), this)
-                .whenComplete((w, erro) -> { if (erro != null) { evento("ERRO ligação: " + erro); agendarReligacao(); } });
-    }
+    evento("A LIGAR " + url);
+    CLIENTE.newWebSocketBuilder()
+            .connectTimeout(Duration.ofSeconds(5))
+            .buildAsync(URI.create(url), this)
+            .whenComplete((w, erro) -> {
+                if (erro != null) {
+                    evento("ERRO ligação: " + erro);
+                    agendarReligacao();
+                }
+            });
+}
 
     private void agendarReligacao() {
         long espera;
@@ -273,12 +284,14 @@ public final class ReplicaService implements WebSocket.Listener {
     // ================= main =================
 
     public static void main(String[] args) throws Exception {
-        if (args.length < 3) {
-            System.err.println("Uso: ReplicaService <id> <url> <quotaBytes> [token]");
-            System.exit(1);
-        }
-        ReplicaService r = new ReplicaService(args[0], args[1], Long.parseLong(args[2]),
-                args.length > 3 ? args[3] : null);
-        r.ligar();
+    if (args.length < 3) {
+        System.err.println("Uso: ReplicaService <id> <url> <quotaBytes> [token]");
+        System.exit(1);
     }
+    ReplicaService r = new ReplicaService(args[0], args[1], Long.parseLong(args[2]),
+            args.length > 3 ? args[3] : null);
+    r.ligar();
+    // Mantém o processo vivo: a ligação e o heartbeat correm noutras threads.
+    new CountDownLatch(1).await();
+}
 }

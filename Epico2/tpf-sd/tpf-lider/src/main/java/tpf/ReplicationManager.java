@@ -7,6 +7,8 @@ import java.util.concurrent.ScheduledFuture;
 import java.util.concurrent.TimeUnit;
 import java.util.function.Consumer;
 
+import javax.xml.catalog.Catalog;
+
 /**
  * Caminho de escrita replicada. Threads: agendador (chunkSelado, expirar) e
  * callbacks do WebSocket (onLider). O estado por chunk é protegido pelo lock deste objeto.
@@ -133,6 +135,7 @@ public final class ReplicationManager {
             eventos.accept("ERRO onLider " + idLigacao + ": " + ex);
         }
     }
+    // 3 validações: hash == chunkId, id da mensagem == id AUTENTICADO da ligação, e STORE enviado a esta réplica. Só então a cópia conta.
 
     private void ack(String idLigacao, String idMsg, String chunkId, String hash) throws Exception {
         synchronized (this) {
