@@ -7,7 +7,7 @@ import java.util.concurrent.ScheduledFuture;
 import java.util.concurrent.TimeUnit;
 import java.util.function.Consumer;
 
-import javax.xml.catalog.Catalog;
+
 
 /**
  * Caminho de escrita replicada. Threads: agendador (chunkSelado, expirar) e
