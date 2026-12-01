@@ -15,6 +15,11 @@ import java.util.concurrent.*;
  * O método registar é synchronized para que duas mensagens simultâneas não recebam o mesmo LSN.
  */
 public final class RegistoManager implements AutoCloseable {
+
+    /** Chamado quando um chunk é selado e gravado em selados/. */
+    @FunctionalInterface
+    public interface OuvinteSelado { void selado(String chunkId, long lsnDe, long lsnAte); }
+
     private final Path logPath;
     private final Path eventosPath;
     private final Sealed sealed;
@@ -22,6 +27,7 @@ public final class RegistoManager implements AutoCloseable {
     private long ultimoLsn;
     private Chunk chunkAberto;
     private ScheduledFuture<?> tarefaSelagem;
+    private volatile OuvinteSelado ouvinte;
 
     public RegistoManager(Path pastaDados, byte[] masterKey) throws Exception {
         Files.createDirectories(pastaDados);
@@ -36,6 +42,8 @@ public final class RegistoManager implements AutoCloseable {
         this.ultimoLsn = recuperarUltimoLsn();
     }
 
+    public void setOuvinteSelado(OuvinteSelado o) { this.ouvinte = o; }
+
     /**
      * Único caminho de escrita para /registar, mensagens do canal e /rajada.
      * Só devolve o registo depois de FileChannel.force(true) terminar com sucesso.
@@ -44,13 +52,11 @@ public final class RegistoManager implements AutoCloseable {
         if (autor == null || canal == null || texto == null) throw new IllegalArgumentException("Autor, canal e texto são obrigatórios.");
         long lsn = ultimoLsn + 1;
         Registo registo = new Registo(lsn, Instant.now().toEpochMilli(), autor, canal, texto);
-        // LSN e instante permanecem numéricos; os três campos textuais são codificados em Base64 UTF-8.
         byte[] linha = (registo.lsn() + ";" + registo.instante() + ";"
                 + codificar(registo.autor()) + ";"
                 + codificar(registo.canal()) + ";"
                 + codificar(registo.texto()) + System.lineSeparator()).getBytes(StandardCharsets.UTF_8);
 
-        // Abrimos em APPEND e forçamos os dados para armazenamento antes de confirmar o registo.
         try (FileChannel channel = FileChannel.open(logPath, StandardOpenOption.CREATE,
                 StandardOpenOption.WRITE, StandardOpenOption.APPEND)) {
             ByteBuffer buffer = ByteBuffer.wrap(linha);
@@ -58,12 +64,10 @@ public final class RegistoManager implements AutoCloseable {
             channel.force(true);
         }
 
-        // Só avançamos o LSN em memória depois da persistência durável ter sido bem-sucedida.
         ultimoLsn = lsn;
         try {
             escreverEvento("REGISTO", "LSN=" + lsn);
         } catch (IOException e) {
-            // O log principal já está durável; uma falha no ficheiro de eventos não deve perder o registo.
             System.err.println("Aviso: não foi possível escrever o evento REGISTO: " + e.getMessage());
         }
         adicionarAoChunk(registo);
@@ -85,7 +89,6 @@ public final class RegistoManager implements AutoCloseable {
             if (campos.length != 5) throw new IOException("Linha " + numeroLinha + " inválida em registos.log.");
             try {
                 long lsn = Long.parseLong(campos[0]);
-                // O instante é numérico; validamos os restantes campos Base64 para detetar corrupção.
                 Long.parseLong(campos[1]);
                 decodificar(campos[2]); decodificar(campos[3]); decodificar(campos[4]);
                 if (lsn != ultimo + 1) throw new IOException("Sequência LSN inválida na linha " + numeroLinha + ".");
@@ -104,7 +107,6 @@ public final class RegistoManager implements AutoCloseable {
     private void adicionarAoChunk(Registo registo) throws Exception {
         if (chunkAberto == null) {
             chunkAberto = new Chunk(System.currentTimeMillis());
-            // O prazo é contado a partir do primeiro registo do chunk e não é reiniciado pelos seguintes.
             tarefaSelagem = scheduler.schedule(() -> {
                 synchronized (RegistoManager.this) {
                     try { selarChunkAberto(); }
@@ -114,7 +116,6 @@ public final class RegistoManager implements AutoCloseable {
         }
         chunkAberto.adicionar(registo);
 
-        // O registo que faz ultrapassar o limite já foi acrescentado; é incluído neste chunk selado.
         int tamanhoAtual = chunkAberto.serializar().length;
         if (tamanhoAtual >= Wire.CHUNK_MAX_BYTES) selarChunkAberto();
     }
@@ -124,7 +125,6 @@ public final class RegistoManager implements AutoCloseable {
         if (tarefaSelagem != null) tarefaSelagem.cancel(false);
 
         Chunk aSelar = chunkAberto;
-        // Mantemos a referência até a gravação cifrada terminar com sucesso.
         byte[] serializado = aSelar.serializar();
         byte[] comPadding = Sealed.prepararConteudo(serializado);
         String id = sealed.guardar(comPadding);
@@ -135,10 +135,16 @@ public final class RegistoManager implements AutoCloseable {
             escreverEvento("SELADO", "chunkId=" + id + ";lsnInicio=" + aSelar.primeiroLsn()
                     + ";lsnFim=" + aSelar.ultimoLsn() + ";tamanho=" + tamanho);
         } catch (IOException e) {
-            // Os ficheiros do chunk já estão gravados; não repetimos a cifra por falha no log de eventos.
             System.err.println("Aviso: chunk selado, mas não foi possível escrever o evento SELADO: " + e.getMessage());
         }
         System.out.println("Chunk selado: " + id + " (LSN " + aSelar.primeiroLsn() + "-" + aSelar.ultimoLsn() + ")");
+
+        // Avisa a replicação (o ouvinte só agenda trabalho noutra thread; não bloqueia).
+        OuvinteSelado o = ouvinte;
+        if (o != null) {
+            try { o.selado(id, aSelar.primeiroLsn(), aSelar.ultimoLsn()); }
+            catch (Exception e) { System.err.println("Erro no ouvinte de selagem: " + e); }
+        }
     }
 
     private synchronized void escreverEvento(String evento, String detalhe) throws IOException {
