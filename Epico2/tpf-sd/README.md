@@ -1,5 +1,7 @@
 # Sprint E2-03 — Comunicação líder–réplicas, colocação e escrita replicada
 
+**Requisito:** JDK 25 LTS para compilar e executar o líder e as réplicas.
+
 O líder (`tpf-lider`) corre o `LeaderBot` (JDA) e um hub pub/sub sobre WebSocket (`PubSubHub`) no mesmo processo. As réplicas (`tpf-replica`) são processos independentes que se registam com um token de uso único, autenticam-se por desafio-resposta Ed25519, enviam heartbeats e guardam apenas bytes cifrados (`.bin` e `.hdr`). Nunca recebem a master key, o catálogo nem registos em claro.
 
 ## Estrutura

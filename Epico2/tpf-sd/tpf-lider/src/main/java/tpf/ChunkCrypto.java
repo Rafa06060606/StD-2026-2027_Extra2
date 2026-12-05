@@ -24,7 +24,7 @@ public final class ChunkCrypto {
     public static Resultado seal(byte[] dadosComPadding, byte[] masterKey) throws Exception {
         validarMasterKey(masterKey);
         byte[] salt = aleatorios(32);
-        byte[] nonce = aleatorios(12);
+        byte[] nonce = Wire.FALHA_NONCE_ZERO ? new byte[12] : aleatorios(12);   // FALHA 6 se ligada
         int versao = Wire.KEY_VERSION;
         byte[] dek = derivarDek(masterKey, salt);
         byte[] aad = construirAad(versao, salt, nonce);
@@ -33,7 +33,9 @@ public final class ChunkCrypto {
         cipher.init(Cipher.ENCRYPT_MODE, new SecretKeySpec(dek, "AES"), new GCMParameterSpec(128, nonce));
         cipher.updateAAD(aad);
         byte[] ciphertext = cipher.doFinal(dadosComPadding); // inclui a tag GCM de 128 bits
-        String id = HexFormat.of().formatHex(MessageDigest.getInstance("SHA-256").digest(ciphertext));
+        // FALHA 2 (se ligada): o id sai do texto em claro em vez do texto cifrado.
+        byte[] paraId = Wire.FALHA_CHUNKID_CLARO ? dadosComPadding : ciphertext;
+        String id = HexFormat.of().formatHex(MessageDigest.getInstance("SHA-256").digest(paraId));
         Arrays.fill(dek, (byte) 0);
         return new Resultado(id, ciphertext, salt, nonce, versao);
     }

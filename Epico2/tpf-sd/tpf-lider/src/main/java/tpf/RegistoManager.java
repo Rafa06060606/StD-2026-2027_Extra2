@@ -164,6 +164,20 @@ public final class RegistoManager implements AutoCloseable {
         if (!scheduler.awaitTermination(5, TimeUnit.SECONDS)) scheduler.shutdownNow();
     }
 
+    public synchronized void retomarPosRecuperacao(long novoUltimoLsn) throws IOException {
+        if (novoUltimoLsn < 0) throw new IllegalArgumentException("novoUltimoLsn não pode ser negativo.");
+        this.ultimoLsn = novoUltimoLsn;
+        this.chunkAberto = null;
+        if (tarefaSelagem != null) {
+            tarefaSelagem.cancel(false);
+            tarefaSelagem = null;
+        }
+        if (!Files.exists(logPath)) {
+            Files.createDirectories(logPath.toAbsolutePath().getParent());
+            Files.write(logPath, new byte[0], StandardOpenOption.CREATE, StandardOpenOption.WRITE);
+        }
+    }
+
     /** Método de apoio para testes: permite abrir um chunk selado e validar os registos. */
     public List<Registo> abrirChunk(String chunkId) throws Exception { return sealed.abrir(chunkId); }
 }

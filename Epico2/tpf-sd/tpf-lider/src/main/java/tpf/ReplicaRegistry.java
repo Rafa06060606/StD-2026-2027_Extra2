@@ -12,9 +12,9 @@ import java.util.function.Consumer;
  */
 public final class ReplicaRegistry {
 
-    /** Cópia imutável para leitura fora do lock (ex.: /estado). */
+    /** Cópia imutável para leitura fora do lock (ex.: /estado, recuperação). */
     public record Vista(String id, EstadoReplica estado, long quota, long usados,
-                        long reservados, long ultimoHb) {
+                        long reservados, long ultimoHb, long versaoManifesto, long intervaloHbMs) {
         public long livre() { return quota - usados - reservados; }
     }
 
@@ -22,6 +22,8 @@ public final class ReplicaRegistry {
         final String id;
         EstadoReplica estado;      // null = ainda sem estado (réplica nova)
         long quota, usados, reservados, ultimoHb;
+        long versaoManifesto;
+        long intervaloHbMs = Long.MAX_VALUE;
         Info(String id) { this.id = id; }
         long livre() { return quota - usados - reservados; }
     }
@@ -39,11 +41,15 @@ public final class ReplicaRegistry {
     // ---------- heartbeats e estados ----------
 
     public void onHeartbeat(String id, long usados, long quota) {
-        onHeartbeat(id, usados, quota, System.currentTimeMillis());
+        onHeartbeat(id, usados, quota, 0L, System.currentTimeMillis());
+    }
+
+    public void onHeartbeat(String id, long usados, long quota, long versaoManifesto) {
+        onHeartbeat(id, usados, quota, versaoManifesto, System.currentTimeMillis());
     }
 
     /** Atualiza os dados reportados e passa a réplica a VIVA. */
-    public synchronized void onHeartbeat(String id, long usados, long quota, long agora) {
+    public synchronized void onHeartbeat(String id, long usados, long quota, long versaoManifesto, long agora) {
         Info i = replicas.get(id);
         if (i == null) {
             i = new Info(id);
@@ -53,9 +59,12 @@ public final class ReplicaRegistry {
                 monitores.put(id, m);
                 m.start();
             }
+        } else if (i.ultimoHb > 0 && agora >= i.ultimoHb) {
+            i.intervaloHbMs = agora - i.ultimoHb;
         }
         i.usados = usados;
         i.quota = quota;
+        i.versaoManifesto = Math.max(i.versaoManifesto, versaoManifesto);
         i.ultimoHb = agora;
         mudarEstado(i, EstadoReplica.VIVA);
     }
@@ -93,7 +102,6 @@ public final class ReplicaRegistry {
      * Escolha + reserva numa única secção sincronizada. Sem isto, duas threads
      * podiam escolher a mesma réplica com o mesmo livre e ambas reservar,
      * ultrapassando a quota.
-     *  Escolha + reserva na MESMA secção synchronized: sem isto, duas threads escolhiam a mesma réplica com o mesmo livre e ultrapassavam a quota.
      */
     public synchronized List<String> reserveAndChoose(String chunkId, long tamanho,
                                                       int count, Set<String> exclude) {
@@ -104,7 +112,9 @@ public final class ReplicaRegistry {
             }
         }
         List<String> escolhidas = Placement.choose(chunkId, tamanho, count, candidatas, exclude);
-        for (String id : escolhidas) replicas.get(id).reservados += tamanho;
+        if (!Wire.FALHA_SEM_RESERVA) {                       // FALHA 1: sem reserva, duas threads escolhem o mesmo espaço
+            for (String id : escolhidas) replicas.get(id).reservados += tamanho;
+        }
         return escolhidas;
     }
 
@@ -128,7 +138,8 @@ public final class ReplicaRegistry {
     public synchronized List<Vista> snapshot() {
         List<Vista> r = new ArrayList<>();
         for (Info i : replicas.values()) {
-            r.add(new Vista(i.id, i.estado, i.quota, i.usados, i.reservados, i.ultimoHb));
+            r.add(new Vista(i.id, i.estado, i.quota, i.usados, i.reservados,
+                    i.ultimoHb, i.versaoManifesto, i.intervaloHbMs));
         }
         return r;
     }

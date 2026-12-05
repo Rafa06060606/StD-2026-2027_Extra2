@@ -13,11 +13,16 @@ import net.dv8tion.jda.api.interactions.commands.OptionType;
 import net.dv8tion.jda.api.interactions.commands.build.Commands;
 import net.dv8tion.jda.api.interactions.commands.build.SubcommandData;
 import net.dv8tion.jda.api.requests.GatewayIntent;
+import net.dv8tion.jda.api.utils.FileUpload;
 
+import java.nio.charset.StandardCharsets;
+import java.nio.file.Files;
 import java.nio.file.Path;
+import java.util.List;
 import java.util.Set;
 import java.util.concurrent.Executors;
 import java.util.concurrent.ScheduledExecutorService;
+import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.function.Consumer;
 
 public class LeaderBot extends ListenerAdapter {
@@ -26,13 +31,18 @@ public class LeaderBot extends ListenerAdapter {
     private final ReplicaRegistry replicas;
     private final Catalog catalogo;
     private final PubSubHub hub;
+    private final Reconciler reconciler;
+    private final Recovery recovery;
 
     public LeaderBot(RegistoManager registoManager, ReplicaRegistry replicas,
-                     Catalog catalogo, PubSubHub hub) {
+                     Catalog catalogo, PubSubHub hub,
+                     Reconciler reconciler, Recovery recovery) {
         this.registoManager = registoManager;
         this.replicas = replicas;
         this.catalogo = catalogo;
         this.hub = hub;
+        this.reconciler = reconciler;
+        this.recovery = recovery;
     }
 
     private static final String CANAL_ARQUIVO = "arquivo";
@@ -40,6 +50,7 @@ public class LeaderBot extends ListenerAdapter {
     private static final Set<String> COMANDOS_ADMIN = Set.of(
             "config", "replica-token", "replica-remover", "rajada"
     );
+    private static final int LIMITE_REGISTOS_MENSAGEM = 15;
 
     public static void main(String[] args) throws InterruptedException {
 
@@ -63,35 +74,92 @@ public class LeaderBot extends ListenerAdapter {
             // 2. Validar os parâmetros -Dtpf.* e inicializar o armazenamento
             Wire.validarConfiguracao();
             Path pastaDados = Path.of("dados");
+            Path pastaSelados = pastaDados.resolve("selados");
+            Path caminhoMasterKey = pastaDados.resolve("master.key");
+            Path caminhoCatalogo = pastaDados.resolve("catalogo.txt");
 
-            byte[] masterKey = MasterKey.carregarOuCriar(pastaDados.resolve("master.key"));
+            boolean masterKeyExistia = Files.exists(caminhoMasterKey);
+            boolean catalogoExistia = Files.exists(caminhoCatalogo);
+            boolean modoRecuperacaoTotal = masterKeyExistia && !catalogoExistia;
 
+            byte[] masterKey = MasterKey.carregarOuCriar(caminhoMasterKey);
             RegistoManager registoManager = new RegistoManager(pastaDados, masterKey);
 
-            // Agendador partilhado, catálogo, registo de réplicas, replicação e hub
             ScheduledExecutorService agendador = Executors.newScheduledThreadPool(4, r -> {
                 Thread t = new Thread(r, "lider-agendador");
                 t.setDaemon(true);
                 return t;
             });
-            Consumer<String> eventos = System.out::println;
+            // Todos os eventos vão para o ecrã E para dados/eventos-sistema.txt (linha: <ms>;<evento>),
+            // que o ArquivoCheck lê. Sem isto, REPARACAO, POSSE_FALHOU, etc. perdiam-se com o terminal.
+            Path ficheiroEventos = pastaDados.resolve("eventos-sistema.txt");
+            Object lockEventos = new Object();
+            Consumer<String> eventos = texto -> {
+                System.out.println(texto);
+                synchronized (lockEventos) {
+                    try {
+                        Files.createDirectories(pastaDados);
+                        Files.writeString(ficheiroEventos, System.currentTimeMillis() + ";" + texto
+                                        + System.lineSeparator(), StandardCharsets.UTF_8,
+                                java.nio.file.StandardOpenOption.CREATE, java.nio.file.StandardOpenOption.APPEND);
+                    } catch (java.io.IOException e) {
+                        System.err.println("Não consegui escrever eventos-sistema.txt: " + e);
+                    }
+                }
+            };
 
-            Catalog catalogo = new Catalog(pastaDados.resolve("catalogo.txt"), eventos);
+            Catalog catalogo = new Catalog(caminhoCatalogo, eventos);
             ReplicaRegistry replicas = new ReplicaRegistry(agendador, eventos);
+            PedidoHub pedidos = new PedidoHub(agendador, eventos);
+
             ReplicationManager replicacao = new ReplicationManager(
-                    pastaDados.resolve("selados"), catalogo, replicas, agendador, eventos);
+                    pastaSelados, catalogo, replicas, agendador, eventos);
+            Reconciler reconciler = new Reconciler(
+                    pastaDados, masterKey, catalogo, replicas, pedidos, replicacao, eventos);
+            Recovery recovery = new Recovery(
+                    pastaDados, masterKey, catalogo, replicas, pedidos, eventos);
+
+            // Durante a recuperação total o catálogo está vazio: os INVENTARIO espontâneos não podem
+            // apagar nada (ver Roteador).
+            AtomicBoolean recuperando = new AtomicBoolean(modoRecuperacaoTotal);
+            Roteador roteador = new Roteador(replicacao, pedidos, recuperando, eventos);
+            roteador.setReconciler(reconciler);
 
             PubSubHub hub = new PubSubHub(Wire.PORTO, pastaDados.resolve("replicas.txt"),
-                    eventos, replicacao::onLider);
+                    eventos, roteador::encaminhar);
+
             replicacao.setHub(hub);
+            reconciler.setHub(hub);
+            recovery.setHub(hub);
             hub.start();
 
-            registoManager.setOuvinteSelado(replicacao::chunkSelado);
+            if (modoRecuperacaoTotal) {
+                System.out.println("master.key encontrada sem catalogo.txt: a iniciar recuperarTudo()...");
+                try {
+                    recovery.recuperarTudo(reconciler, registoManager);
+                } finally {
+                    recuperando.set(false);
+                }
+            }
 
+            registoManager.setOuvinteSelado((chunkId, lsnDe, lsnAte) -> {
+                try {
+                    Path binPath = pastaSelados.resolve(chunkId + ".bin");
+                    if (Files.exists(binPath)) {
+                        reconciler.gerarDesafiosParaChunk(chunkId, Files.readAllBytes(binPath));
+                    }
+                } catch (Exception ex) {
+                    eventos.accept("ERRO desafios " + chunkId + ": " + ex);
+                }
+                replicacao.chunkSelado(chunkId, lsnDe, lsnAte);
+            });
+
+            reconciler.iniciar();
             System.out.println("Armazenamento do líder inicializado com sucesso.");
 
             // 3. Criar o bot com acesso a tudo o que precisa
-            LeaderBot leaderBot = new LeaderBot(registoManager, replicas, catalogo, hub);
+            LeaderBot leaderBot = new LeaderBot(
+                    registoManager, replicas, catalogo, hub, reconciler, recovery);
 
             // 4. Iniciar a ligação ao Discord
             JDA jda = JDABuilder.createDefault(token)
@@ -197,17 +265,34 @@ public class LeaderBot extends ListenerAdapter {
             }
 
             case "estado" -> {
+                int rAtual = Wire.r();
+                long menosDeR = 0;
+                long igualAR = 0;
+                long maisDeR = 0;
+                for (EntradaCatalogo e : catalogo.todasEntradas()) {
+                    int n = e.copias();
+                    if (n < rAtual) menosDeR++;
+                    else if (n == rAtual) igualAR++;
+                    else maisDeR++;
+                }
+
                 var vistas = replicas.snapshot();
                 StringBuilder sb = new StringBuilder();
                 if (vistas.isEmpty()) sb.append("Nenhuma réplica registada.\n");
                 for (var v : vistas) {
                     sb.append("**").append(v.id()).append("** ").append(v.estado())
                             .append(" — ").append(v.usados()).append("/").append(v.quota()).append(" bytes")
-                            .append(" — ").append(catalogo.chunksNa(v.id())).append(" chunks\n");
+                            .append(" — ").append(catalogo.chunksNa(v.id())).append(" chunks")
+                            .append(" (manifesto v").append(v.versaoManifesto()).append(")\n");
                 }
-                sb.append("\nChunks: SELADO=").append(catalogo.contar(EstadoChunk.SELADO))
+                sb.append("\nR=").append(rAtual)
+                        .append(" | Manifesto v").append(catalogo.versaoManifesto())
+                        .append(" | Reparações em curso: ").append(reconciler.reparacoesEmCursoCount())
+                        .append("\nChunks: SELADO=").append(catalogo.contar(EstadoChunk.SELADO))
                         .append(", DURAVEL=").append(catalogo.contar(EstadoChunk.DURAVEL))
-                        .append(", subreplicados=").append(catalogo.subreplicados());
+                        .append(" | Cópias: <R=").append(menosDeR)
+                        .append(", ==R=").append(igualAR)
+                        .append(", >R=").append(maisDeR);
                 event.reply(sb.toString()).queue();
             }
 
@@ -224,7 +309,10 @@ public class LeaderBot extends ListenerAdapter {
                             + "\") é inválido. Deve ser um número inteiro >= 1.").setEphemeral(true).queue();
                     return;
                 }
-                event.reply("`/config r` recebido: n=" + n + " — ainda não implementado").queue();
+                Wire.setR(n);
+                reconciler.marcarCatalogoAlterado();
+                event.reply("Fator de replicação atualizado para **R = " + n
+                        + "**. O reconciliador irá convergir automaticamente.").queue();
             }
 
             case "recuperar" -> {
@@ -243,7 +331,36 @@ public class LeaderBot extends ListenerAdapter {
                             + "). Deve cumprir 1 <= de <= ate.").setEphemeral(true).queue();
                     return;
                 }
-                event.reply("`/recuperar` recebido: de=" + de + ", ate=" + ate + " — ainda não implementado").queue();
+
+                event.deferReply().queue();
+                Thread t = new Thread(() -> {
+                    Recovery.ResultadoParcial res = recovery.recuperarDetalhado(de, ate);
+                    String resumo = "Recuperação LSN **" + de + ".." + ate + "**: **"
+                            + res.registos().size() + "** registo(s).\n"
+                            + "Réplicas usadas: " + (res.replicasUsadas().isEmpty() ? "(nenhuma)" : String.join(", ", res.replicasUsadas())) + "\n"
+                            + "Falhas INTEGRIDADE: " + (res.falhasIntegridade().isEmpty() ? "0" : String.join("; ", res.falhasIntegridade()))
+                            + (res.intervalosEmFalta().isEmpty() ? "" : "\nEm falta: " + String.join("; ", res.intervalosEmFalta()));
+
+                    StringBuilder linhas = new StringBuilder();
+                    for (Registo reg : res.registos()) {
+                        linhas.append("LSN ").append(reg.lsn())
+                                .append(" | #").append(reg.canal())
+                                .append(" | ").append(reg.autor())
+                                .append(": ").append(reg.texto()).append('\n');
+                    }
+
+                    if (res.registos().size() > LIMITE_REGISTOS_MENSAGEM || linhas.length() > 1400) {
+                        byte[] bytesAnexo = (resumo + "\n\n" + linhas).getBytes(StandardCharsets.UTF_8);
+                        event.getHook().sendMessage(resumo)
+                                .addFiles(FileUpload.fromData(bytesAnexo, "recuperacao_" + de + "_" + ate + ".txt"))
+                                .queue();
+                    } else {
+                        String corpo = linhas.isEmpty() ? resumo : resumo + "\n\n" + linhas;
+                        event.getHook().sendMessage(corpo).queue();
+                    }
+                }, "recuperar-cmd");
+                t.setDaemon(true);
+                t.start();
             }
 
             case "replica-token" -> {
@@ -280,7 +397,6 @@ public class LeaderBot extends ListenerAdapter {
                             + intStr + "\"). `n` deve ser >= 1 e `intervaloMs` >= 0.").setEphemeral(true).queue();
                     return;
                 }
-                // A rajada pode demorar (cada registo faz fsync): corre noutra thread.
                 event.deferReply().queue();
                 final int total = n;
                 final long espera = intervaloMs;
@@ -296,10 +412,8 @@ public class LeaderBot extends ListenerAdapter {
         }
     }
 
-    /** Tamanho do texto sintético: suficiente para que 500 registos excedam vários chunks de 64 KB. */
     private static final int TAMANHO_TEXTO_RAJADA = 400;
 
-    /** Injeta n registos sintéticos pelo MESMO método usado por /registar. */
     private void executarRajada(SlashCommandInteractionEvent event, int n, long intervaloMs,
                                 String autor, String canal) {
         int registados = 0;
