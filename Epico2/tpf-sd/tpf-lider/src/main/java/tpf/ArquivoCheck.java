@@ -45,11 +45,25 @@ public final class ArquivoCheck {
         }
 
         // ---------- carregar ----------
-        List<Ev> sistema = lerEventosSistema(lider.resolve("eventos-sistema.txt"));
+        // Lê eventos-sistema*.txt e eventos-lider*.txt: antes de apagar o disco do líder, copia-os
+        // (ex.: eventos-sistema.antes.txt) para a mesma pasta e o auditor junta-os por ordem de tempo.
+        List<Ev> sistema = new ArrayList<>();
+        try (Stream<Path> s = Files.list(lider)) {
+            for (Path p : s.toList()) {
+                String n = p.getFileName().toString();
+                if (n.startsWith("eventos-sistema") && n.endsWith(".txt")) sistema.addAll(lerEventosSistema(p));
+            }
+        }
+        sistema.sort(Comparator.comparingLong(Ev::ms));
         Set<Long> lsnAceites = new TreeSet<>();
         Map<Long, Long> instanteLsn = new HashMap<>();
         List<Selado> selados = new ArrayList<>();
-        lerEventosLider(lider.resolve("eventos-lider.txt"), lsnAceites, instanteLsn, selados);
+        try (Stream<Path> s = Files.list(lider)) {
+            for (Path p : s.toList()) {
+                String n = p.getFileName().toString();
+                if (n.startsWith("eventos-lider") && n.endsWith(".txt")) lerEventosLider(p, lsnAceites, instanteLsn, selados);
+            }
+        }
         List<String> ficheirosLog = new ArrayList<>();
         Set<Long> lsnFinal = new TreeSet<>();
         List<String[]> camposRegistos = new ArrayList<>();   // texto, autor, canal decodificados (de todos os logs)
@@ -68,6 +82,15 @@ public final class ArquivoCheck {
         Map<String, List<String>> copiasCatalogo = new LinkedHashMap<>();
         lerCatalogo(lider.resolve("catalogo.txt"), estadoCatalogo, copiasCatalogo);
         for (var en : estadoCatalogo.entrySet()) if (en.getValue().equals("DURAVEL")) duraveis.add(en.getKey());
+        // Intervalos de LSN também vêm do catálogo (útil quando o disco do líder foi apagado e recuperado).
+        Set<String> jaSelados = new HashSet<>();
+        for (Selado s : selados) jaSelados.add(s.chunkId());
+        for (String l : Files.exists(lider.resolve("catalogo.txt")) ? Files.readAllLines(lider.resolve("catalogo.txt")) : List.<String>of()) {
+            String[] p = l.split(";", -1);
+            if (p.length == 6 && !jaSelados.contains(p[0])) {
+                try { selados.add(new Selado(p[0], Long.parseLong(p[1]), Long.parseLong(p[2]))); } catch (NumberFormatException ignorar) { }
+            }
+        }
 
         // cópias físicas válidas: replica -> chunks com .bin cujo SHA-256 == nome
         Map<String, Set<String>> validas = new TreeMap<>();
@@ -106,8 +129,11 @@ public final class ArquivoCheck {
             else { duravelPerdido++; perdidos.add(lsn); }
         }
         System.out.println("  registos aceites (LSN distintos): " + lsnAceites.size());
-        System.out.println("  presentes no registos.log final:  " + lsnFinal.size()
-                + (lsnFinal.size() < lsnAceites.size() ? "   (o resto está só nas réplicas/backups; recuperar com /recuperar)" : ""));
+        System.out.println("  presentes no registos.log final:  " + lsnFinal.size());
+        List<Long> ausentes = new ArrayList<>();
+        for (long lsn : lsnAceites) if (!lsnFinal.contains(lsn)) ausentes.add(lsn);
+        System.out.println("  aceites mas AUSENTES do registos.log final: " + ausentes.size()
+                + (ausentes.isEmpty() ? "" : "  LSN " + resumo(ausentes)));
         System.out.println("  nunca selados (janela aberta):     " + nuncaSelado + "   <- perda admissível: ainda não replicados");
         System.out.println("  selados sem DURAVEL:               " + seladoSemDuravel + "   <- perda admissível: ACKs insuficientes");
         System.out.println("  DURAVEIS com cópia recuperável:    " + duravelOk);
@@ -148,6 +174,7 @@ public final class ArquivoCheck {
             System.out.printf("  %-4s %10d bytes  %3d chunks  quota=%s  ocupação=%s%n", rep.getKey(), b,
                     validas.get(rep.getKey()).size() + corrompidas.get(rep.getKey()).size(),
                     quota > 0 ? Long.toString(quota) : "?", Double.isNaN(p) ? "?" : String.format("%.2f%%", p));
+            if (quota > 0 && b > quota) System.out.println("       ^^^ EXCEDE A QUOTA em " + (b - quota) + " bytes: a reserva de espaço falhou");
         }
         if (pct.size() > 1) {
             double media = pct.stream().mapToDouble(x -> x).average().orElse(0);
@@ -168,9 +195,14 @@ public final class ArquivoCheck {
                 if (e.ms() < f.ms()) continue;
                 if (morta < 0 && e.texto().startsWith("ESTADO " + f.replica() + " ") && e.texto().endsWith("-> MORTA")) morta = e.ms();
             }
+            long regresso = -1;                                  // 1.º REGRESSO da réplica depois da MORTA
             if (morta >= 0) {
                 for (Ev e : sistema) {
-                    if (e.ms() < morta) continue;
+                    if (e.ms() > morta && e.texto().equals("REGRESSO " + f.replica())) { regresso = e.ms(); break; }
+                }
+                long fim = regresso >= 0 ? regresso : Long.MAX_VALUE;   // reparações só até a réplica voltar
+                for (Ev e : sistema) {
+                    if (e.ms() < morta || e.ms() > fim) continue;
                     if (e.texto().startsWith("REPARACAO;")) {
                         String[] p = e.texto().split(";");
                         if (p.length >= 4) {
@@ -180,19 +212,26 @@ public final class ArquivoCheck {
                     }
                 }
                 for (Ev e : sistema) {
-                    if (e.ms() < morta || !e.texto().startsWith("ACK ")) continue;
+                    if (e.ms() < morta || e.ms() > fim + 30_000 || !e.texto().startsWith("ACK ")) continue;
                     String[] p = e.texto().split(" ");
                     if (p.length >= 3 && chunksRep.contains(p[1] + ">" + p[2])) ultimaAck = e.ms();
                 }
             }
+            long removidos = 0;
+            if (regresso >= 0) {                                 // excesso removido logo após o regresso (até 120 s)
+                long limite = regresso + 120_000;                  // ... ou até à falha seguinte (para não contar o excesso de outra réplica)
+                for (Falha g : falhas) if (g.ms() > regresso && g.ms() < limite) limite = g.ms();
+                for (Ev e : sistema) if (e.ms() >= regresso && e.ms() <= limite && e.texto().startsWith("REMOVIDO ")) removidos++;
+            }
             System.out.println("  falha em " + f.replica() + " @ " + Instant.ofEpochMilli(f.ms()));
             if (morta < 0) { System.out.println("    sem transição para MORTA depois deste instante (réplica voltou a tempo ou falha não registada)"); continue; }
             System.out.println("    deteção (falha -> MORTA):        " + (morta - f.ms()) + " ms");
+            System.out.println("    regresso da réplica:              " + (regresso >= 0 ? (regresso - f.ms()) + " ms após a falha; excesso REMOVIDO depois do regresso (até 120 s ou à falha seguinte): " + removidos : "não regressou"));
             if (primeira < 0) System.out.println("    nenhuma reparação registada (chunks que estavam nessa réplica?)");
             else {
                 System.out.println("    1.ª reparação após a MORTA:       " + (primeira - morta) + " ms");
                 System.out.println("    chunks reparados:                 " + chunksRep.size());
-                if (ultimaAck >= 0) System.out.println("    último ACK de reparação:          " + (ultimaAck - f.ms()) + " ms após a falha");
+                if (ultimaAck >= 0) System.out.println("    reparação concluída (último ACK): " + (ultimaAck - f.ms()) + " ms após a falha (duração da reparação: " + (ultimaAck - primeira) + " ms)");
                 else System.out.println("    nenhum ACK de reparação registado");
             }
         }

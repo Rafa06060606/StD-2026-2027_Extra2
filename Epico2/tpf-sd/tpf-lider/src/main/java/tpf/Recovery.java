@@ -160,10 +160,13 @@ public final class Recovery {
         if (h != null) h.publish("tpf-r-" + replica, new Wire.Delete(chunkId).encode());
     }
 
-    private static byte[] removerPadding(byte[] padded) throws IOException {
+    private static byte[] removerPadding(byte[] padded) throws IOException { return removerPadding(padded, 4); }
+
+    /** minimo = menor comprimento útil aceite (4 num chunk de registos; 0 num manifesto, que pode ser de um catálogo vazio). */
+    private static byte[] removerPadding(byte[] padded, int minimo) throws IOException {
         if (padded.length < 4) throw new IOException("Chunk decifrado demasiado curto.");
         int tamanho = ByteBuffer.wrap(padded, 0, 4).getInt();
-        if (tamanho < 4 || tamanho > padded.length - 4) {
+        if (tamanho < minimo || tamanho > padded.length - 4) {
             throw new IOException("Comprimento útil inválido no chunk decifrado.");
         }
         return Arrays.copyOfRange(padded, 4, 4 + tamanho);
@@ -196,7 +199,7 @@ public final class Recovery {
                 if (!sha.equalsIgnoreCase(m.chunkId())) { eventos.accept("INTEGRIDADE;" + m.chunkId() + ";" + r.replicaAutenticada()); continue; }
                 byte[] padded = ChunkCrypto.open(m.chunkId(), m.dados(), m.salt(),
                         m.nonce(), m.versaoChave(), masterKey);
-                byte[] plain = removerPadding(padded);
+                byte[] plain = removerPadding(padded, 0);   // catálogo vazio é um manifesto válido
                 // Valida que o conteúdo desserializa como catálogo antes de aceitar.
                 Catalog.deManifesto(plain);
                 eventos.accept("MANIFESTO_RECEBIDO;" + m.versao() + ";" + r.replicaAutenticada());
@@ -214,7 +217,11 @@ public final class Recovery {
         if (melhorPlainCatalogo == null) {
             // Nada que autentique: NÃO tocar em registos.log/catalogo.txt e NÃO apagar chunks "desconhecidos".
             eventos.accept("ERRO;recuperarTudo;sem_manifesto_valido");
-            if (reconciler != null) reconciler.setApagarDesconhecidos(false);
+            if (reconciler != null) {
+                reconciler.setApagarDesconhecidos(false);
+                reconciler.bloquearManifestos();   // não sobrepor os manifestos das réplicas com um catálogo vazio
+            }
+            eventos.accept("RECUPERACAO_FALHOU: manifestos suspensos; verifica a master.key e reinicia o líder");
             return new ResultadoTotal(0L, 0L, 0);
         }
         eventos.accept("MANIFESTO_ESCOLHIDO;" + melhorVersao);
@@ -275,7 +282,7 @@ public final class Recovery {
         return new ResultadoTotal(lsnDe, lsnAte, nRegistos);
     }
 
-    /** Espera até ESPERA_MANIFESTO_MS que todas as réplicas de replicas.txt estejam autenticadas. */
+    /** Espera (até ESPERA_REPLICAS_RECUPERACAO_MS, sai logo que todas estejam ligadas) que todas as réplicas de replicas.txt estejam autenticadas. */
     private void esperarReplicas(PubSubHub currentHub) throws Exception {
         Path replicasTxt = pastaDados.resolve("replicas.txt");
         List<String> ids = new ArrayList<>();
@@ -284,7 +291,7 @@ public final class Recovery {
                 if (!l.isBlank()) ids.add(l.split(";", -1)[0]);
             }
         }
-        long limite = System.currentTimeMillis() + Wire.ESPERA_MANIFESTO_MS;
+        long limite = System.currentTimeMillis() + Math.max(Wire.ESPERA_MANIFESTO_MS, Wire.ESPERA_REPLICAS_RECUPERACAO_MS);
         while (System.currentTimeMillis() < limite) {
             boolean todas = !ids.isEmpty();
             for (String id : ids) if (!currentHub.estaLigada(id)) { todas = false; break; }

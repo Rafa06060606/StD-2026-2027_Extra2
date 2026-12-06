@@ -243,6 +243,8 @@ public final class Wire {
 
     // ---- Falhas injetadas do enunciado E2-04 (todas desligadas por omissão) ----
     /** Falha 1 (líder): a escolha de réplicas não reserva espaço (-Dtpf.falha.semReserva=true). */
+    /** recuperarTudo espera tanto tempo (no máximo) que TODAS as réplicas de replicas.txt se liguem; > backoff máximo das réplicas. */
+    public static final long ESPERA_REPLICAS_RECUPERACAO_MS = Long.getLong("tpf.esperaReplicas", 45_000L);
     public static final boolean FALHA_SEM_RESERVA = Boolean.getBoolean("tpf.falha.semReserva");
     /** Falha 2 (líder): chunkId = SHA-256 do texto EM CLARO (-Dtpf.falha.chunkIdClaro=true). */
     public static final boolean FALHA_CHUNKID_CLARO = Boolean.getBoolean("tpf.falha.chunkIdClaro");

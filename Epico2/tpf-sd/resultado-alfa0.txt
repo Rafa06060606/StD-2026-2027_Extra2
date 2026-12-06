@@ -1,0 +1,41 @@
+﻿=== ArquivoCheck: l├¡der=tpf-lider\dados r├®plicas=[A, B, C, D] R=3 ===
+
+[1] DURABILIDADE
+  registos aceites (LSN distintos): 1200
+  presentes no registos.log final:  1200
+  aceites mas AUSENTES do registos.log final: 0
+  nunca selados (janela aberta):     0   <- perda admiss├¡vel: ainda n├úo replicados
+  selados sem DURAVEL:               0   <- perda admiss├¡vel: ACKs insuficientes
+  DURAVEIS com c├│pia recuper├ível:    1200
+  DURAVEIS PERDIDOS (sem nenhuma c├│pia v├ílida): 0
+
+[2] REPLICA├ç├âO FINAL (c├│pias fisicamente v├ílidas por chunk do cat├ílogo)
+  chunks no cat├ílogo: 10
+  com <R c├│pias: 4   ==R: 6   >R: 0   (sem nenhuma: 0)
+  chunks em que o cat├ílogo difere das c├│pias f├¡sicas: 0
+  chunks nas r├®plicas que o cat├ílogo desconhece: 0
+
+[3] OCUPA├ç├âO
+  A         77856 bytes    2 chunks  quota=150000  ocupa├º├úo=51,90%
+  B        208960 bytes    4 chunks  quota=300000  ocupa├º├úo=69,65%
+  C        565408 bytes   10 chunks  quota=6000000  ocupa├º├úo=9,42%
+  D        565408 bytes   10 chunks  quota=1200000  ocupa├º├úo=47,12%
+  ocupa├º├úo m├®dia=44,52%  desvio-padr├úo=21,94 pontos percentuais
+
+[4] REPARA├ç├òES
+  (sem falhas.txt: nada a medir)
+
+[5] ZERO-KNOWLEDGE (janelas de 9 bytes dos registos, procuradas nos ficheiros das r├®plicas)
+  textos distintos analisados: 1200   janelas: 2920   ficheiros de r├®plica lidos: 64
+  OCORR├èNCIAS DE TEXTO EM CLARO: 0
+  verifica├º├úo extra: nonces repetidos entre chunks distintos = 0 (em 26 .hdr)
+
+[6] INTEGRIDADE (eventos do l├¡der + verifica├º├úo f├¡sica)
+  A    INTEGRIDADE=0  POSSE_FALHOU=0  COPIA_EM_FALTA=0  .bin corrompidos agora=0
+  B    INTEGRIDADE=0  POSSE_FALHOU=0  COPIA_EM_FALTA=0  .bin corrompidos agora=0
+  C    INTEGRIDADE=0  POSSE_FALHOU=0  COPIA_EM_FALTA=0  .bin corrompidos agora=0
+  D    INTEGRIDADE=0  POSSE_FALHOU=0  COPIA_EM_FALTA=0  .bin corrompidos agora=0
+
+=== RESUMO ===
+registos DUR├üVEIS perdidos: 0   |   ocorr├¬ncias de texto em claro: 0
+RESULTADO: OK

@@ -102,6 +102,10 @@ public final class Reconciler {
 
     public void setApagarDesconhecidos(boolean v) { this.apagarDesconhecidos = v; }
 
+    private volatile boolean manifestosBloqueados = false;
+    /** Depois de uma recuperação total falhada: não publicar manifestos (o catálogo local está vazio e apagaria os bons). */
+    public void bloquearManifestos() { this.manifestosBloqueados = true; }
+
     /** Força a publicação de um manifesto na próxima ronda (ex.: depois de /config r). */
     public void marcarCatalogoAlterado() { forcarManifesto.set(true); }
 
@@ -419,6 +423,7 @@ public final class Reconciler {
         PubSubHub currentHub = this.hub;
         if (currentHub == null) return;
         synchronized (lockManifesto) {
+            if (manifestosBloqueados) return;
             List<String> vivas = new ArrayList<>();
             for (ReplicaRegistry.Vista v : registry.snapshot()) {
                 if (v.estado() == EstadoReplica.VIVA) vivas.add(v.id());
@@ -428,6 +433,11 @@ public final class Reconciler {
             Catalog.SnapshotManifesto snap = catalogo.snapshotManifesto();
             byte[] padded = Sealed.prepararConteudo(snap.dados());
             ChunkCrypto.Resultado cifrado = ChunkCrypto.seal(padded, masterKey);
+            // Nunca publicar uma versão que as réplicas já ultrapassaram (senão ignoram-na em silêncio):
+            // sobe-se a versão local até à maior que qualquer réplica diz guardar (campo do HB).
+            long maiorNasReplicas = 0;
+            for (ReplicaRegistry.Vista v : registry.snapshot()) maiorNasReplicas = Math.max(maiorNasReplicas, v.versaoManifesto());
+            catalogo.garantirVersaoSuperiorA(maiorNasReplicas);
             long versao = catalogo.proximoManifesto();
 
             String msg = new Wire.Manifesto(versao, cifrado.chunkId(), cifrado.keyVersion(),
