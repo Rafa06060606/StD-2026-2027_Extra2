@@ -1,0 +1,128 @@
+Execuções do ArquivoCheck do ensaio 11(b) (ordem: alfa=0, alfa=1, alfa=2)
+
+=== ArquivoCheck: líder=tpf-lider\dados réplicas=[A, B, C, D] R=3 ===
+
+[1] DURABILIDADE
+  registos aceites (LSN distintos): 1600
+  presentes no registos.log final:  1600
+  aceites mas AUSENTES do registos.log final: 0
+  nunca selados (janela aberta):     0   <- perda admissível: ainda não replicados
+  selados sem DURAVEL:               0   <- perda admissível: ACKs insuficientes
+  DURAVEIS com cópia recuperável:    1600
+  DURAVEIS PERDIDOS (sem nenhuma cópia válida): 0
+
+[2] REPLICAÇÃO FINAL (cópias fisicamente válidas por chunk do catálogo)
+  chunks no catálogo: 15
+  com <R cópias: 7   ==R: 8   >R: 0   (sem nenhuma: 0)
+  chunks em que o catálogo difere das cópias físicas: 0
+  chunks nas réplicas que o catálogo desconhece: 0
+
+[3] OCUPAÇÃO
+  A         81952 bytes    2 chunks  quota=150000  ocupação=54,63%
+  B        221280 bytes    6 chunks  quota=300000  ocupação=73,76%
+  C        741616 bytes   15 chunks  quota=6000000  ocupação=12,36%
+  D        741616 bytes   15 chunks  quota=1200000  ocupação=61,80%
+  ocupação média=50,64%  desvio-padrão=23,13 pontos percentuais
+
+[4] REPARAÇÕES
+  (sem falhas.txt: nada a medir)
+
+[5] ZERO-KNOWLEDGE (janelas de 9 bytes dos registos, procuradas nos ficheiros das réplicas)
+  textos distintos analisados: 1600   janelas: 2920   ficheiros de réplica lidos: 88
+  OCORRÊNCIAS DE TEXTO EM CLARO: 0
+  verificação extra: nonces repetidos entre chunks distintos = 0 (em 38 .hdr)
+
+[6] INTEGRIDADE (eventos do líder + verificação física)
+  A    INTEGRIDADE=0  POSSE_FALHOU=0  COPIA_EM_FALTA=0  .bin corrompidos agora=0
+  B    INTEGRIDADE=0  POSSE_FALHOU=0  COPIA_EM_FALTA=0  .bin corrompidos agora=0
+  C    INTEGRIDADE=0  POSSE_FALHOU=0  COPIA_EM_FALTA=0  .bin corrompidos agora=0
+  D    INTEGRIDADE=0  POSSE_FALHOU=0  COPIA_EM_FALTA=0  .bin corrompidos agora=0
+
+=== RESUMO ===
+registos DURÁVEIS perdidos: 0   |   ocorrências de texto em claro: 0
+RESULTADO: OK
+
+
+=== ArquivoCheck: líder=tpf-lider\dados réplicas=[A, B, C, D] R=3 ===
+
+[1] DURABILIDADE
+  registos aceites (LSN distintos): 1200
+  presentes no registos.log final:  1200
+  aceites mas AUSENTES do registos.log final: 0
+  nunca selados (janela aberta):     0   <- perda admissível: ainda não replicados
+  selados sem DURAVEL:               0   <- perda admissível: ACKs insuficientes
+  DURAVEIS com cópia recuperável:    1200
+  DURAVEIS PERDIDOS (sem nenhuma cópia válida): 0
+
+[2] REPLICAÇÃO FINAL (cópias fisicamente válidas por chunk do catálogo)
+  chunks no catálogo: 9
+  com <R cópias: 4   ==R: 5   >R: 0   (sem nenhuma: 0)
+  chunks em que o catálogo difere das cópias físicas: 0
+  chunks nas réplicas que o catálogo desconhece: 0
+
+[3] OCUPAÇÃO
+  A         65552 bytes    1 chunks  quota=150000  ocupação=43,70%
+  B        217152 bytes    4 chunks  quota=300000  ocupação=72,38%
+  C        561296 bytes    9 chunks  quota=6000000  ocupação=9,35%
+  D        561296 bytes    9 chunks  quota=1200000  ocupação=46,77%
+  ocupação média=43,05%  desvio-padrão=22,42 pontos percentuais
+
+[4] REPARAÇÕES
+  (sem falhas.txt: nada a medir)
+
+[5] ZERO-KNOWLEDGE (janelas de 9 bytes dos registos, procuradas nos ficheiros das réplicas)
+  textos distintos analisados: 1200   janelas: 2920   ficheiros de réplica lidos: 58
+  OCORRÊNCIAS DE TEXTO EM CLARO: 0
+  verificação extra: nonces repetidos entre chunks distintos = 0 (em 23 .hdr)
+
+[6] INTEGRIDADE (eventos do líder + verificação física)
+  A    INTEGRIDADE=0  POSSE_FALHOU=0  COPIA_EM_FALTA=0  .bin corrompidos agora=0
+  B    INTEGRIDADE=0  POSSE_FALHOU=0  COPIA_EM_FALTA=0  .bin corrompidos agora=0
+  C    INTEGRIDADE=0  POSSE_FALHOU=0  COPIA_EM_FALTA=0  .bin corrompidos agora=0
+  D    INTEGRIDADE=0  POSSE_FALHOU=0  COPIA_EM_FALTA=0  .bin corrompidos agora=0
+
+=== RESUMO ===
+registos DURÁVEIS perdidos: 0   |   ocorrências de texto em claro: 0
+RESULTADO: OK
+
+=== ArquivoCheck: líder=tpf-lider\dados réplicas=[A, B, C, D] R=3 ===
+
+[1] DURABILIDADE
+  registos aceites (LSN distintos): 1200
+  presentes no registos.log final:  1200
+  aceites mas AUSENTES do registos.log final: 0
+  nunca selados (janela aberta):     0   <- perda admissível: ainda não replicados
+  selados sem DURAVEL:               0   <- perda admissível: ACKs insuficientes
+  DURAVEIS com cópia recuperável:    1200
+  DURAVEIS PERDIDOS (sem nenhuma cópia válida): 0
+
+[2] REPLICAÇÃO FINAL (cópias fisicamente válidas por chunk do catálogo)
+  chunks no catálogo: 10
+  com <R cópias: 4   ==R: 6   >R: 0   (sem nenhuma: 0)
+  chunks em que o catálogo difere das cópias físicas: 0
+  chunks nas réplicas que o catálogo desconhece: 0
+
+[3] OCUPAÇÃO
+  A         77856 bytes    2 chunks  quota=150000  ocupação=51,90%
+  B        208960 bytes    4 chunks  quota=300000  ocupação=69,65%
+  C        565408 bytes   10 chunks  quota=6000000  ocupação=9,42%
+  D        565408 bytes   10 chunks  quota=1200000  ocupação=47,12%
+  ocupação média=44,52%  desvio-padrão=21,94 pontos percentuais
+
+[4] REPARAÇÕES
+  (sem falhas.txt: nada a medir)
+
+[5] ZERO-KNOWLEDGE (janelas de 9 bytes dos registos, procuradas nos ficheiros das réplicas)
+  textos distintos analisados: 1200   janelas: 2920   ficheiros de réplica lidos: 64
+  OCORRÊNCIAS DE TEXTO EM CLARO: 0
+  verificação extra: nonces repetidos entre chunks distintos = 0 (em 26 .hdr)
+
+[6] INTEGRIDADE (eventos do líder + verificação física)
+  A    INTEGRIDADE=0  POSSE_FALHOU=0  COPIA_EM_FALTA=0  .bin corrompidos agora=0
+  B    INTEGRIDADE=0  POSSE_FALHOU=0  COPIA_EM_FALTA=0  .bin corrompidos agora=0
+  C    INTEGRIDADE=0  POSSE_FALHOU=0  COPIA_EM_FALTA=0  .bin corrompidos agora=0
+  D    INTEGRIDADE=0  POSSE_FALHOU=0  COPIA_EM_FALTA=0  .bin corrompidos agora=0
+
+=== RESUMO ===
+registos DURÁVEIS perdidos: 0   |   ocorrências de texto em claro: 0
+RESULTADO: OK

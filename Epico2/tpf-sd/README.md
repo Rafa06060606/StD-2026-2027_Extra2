@@ -82,7 +82,7 @@ Texto, campos separados por `;`, binários em Base64.
 
 **Ficheiros.** `replicas.txt`: `id;chavePublicaB64`. `catalogo.txt`: `chunkId;lsnDe;lsnAte;tamanho;replicas;estado` (réplicas separadas por vírgulas; estados `SELADO` e `DURAVEL`; *subreplicado* é derivado de `copias < R`, não é um estado). Ambos são reescritos com ficheiro temporário + `ATOMIC_MOVE`. O `chunkId` é o SHA-256 em hex do `.bin` (ciphertext + tag GCM); o salt e o nonce vão no `.hdr`.
 
-**Ficheiros da E2-04.** Líder: `registos.log` (registos em claro, só no líder), `selados/`, `desafios.txt` (`chunkId;inicio;comprimento;nonceB64;esperado;usado`), `manifesto.versao` (versão do manifesto, persistida). Réplica: `manifesto.bin` + `manifesto.versao` (só a versão mais alta, escrita atómica), `quota.txt`, `eventos-<id>.txt`.
+**Ficheiros da E2-04.** Líder: `registos.log` (registos em claro, só no líder), `selados/`, `desafios.txt` (`chunkId;inicio;comprimento;nonceB64;esperado;usado`), `manifesto.versao` (versão do manifesto, persistida). Réplica: `manifesto.bin` + `manifesto.meta` + `manifesto.versao` (só a versão mais alta, escrita atómica), `quota.txt`, `eventos-<id>.txt`.
 
 **Formato do manifesto.** O conteúdo é o catálogo completo em texto UTF-8: uma linha por chunk, no mesmo formato do `catalogo.txt` (`chunkId;lsnDe;lsnAte;tamanho;replica1,replica2,...;estado`), por ordem de inserção (`Catalog.paraManifesto`; `Catalog.deManifesto` faz o inverso). É cifrado com o mesmo `ChunkCrypto` dos chunks: conteúdo `[int comprimento][texto][padding]` (padding a múltiplos de `PAD_BYTES`), chave por HKDF-SHA256 com salt novo, AES-256-GCM com aad `"tpf-v1" + versaoChave + salt + nonce`. O `chunkId` do manifesto é o SHA-256 do texto cifrado. Na mensagem `MANIFESTO` segue a `versao` (inteiro crescente, em claro, para a réplica comparar sem decifrar). Um catálogo vazio é um manifesto válido.
 
@@ -286,7 +286,18 @@ Máquina única, `127.0.0.1`; 4 réplicas A–D, R = 3, α = 1, salvo indicaçã
 | Falhas 1–6 | **não registado** | | | | |
 
 ## 13.3 Colocação por α (11(b))
-Ver os números medidos nas três execuções (α = 0, 1, 2) e o desvio-padrão da ocupação no relatório do ArquivoCheck (secção 3 do relatório) — copiar para aqui a tabela de ocupação por réplica de cada execução.
+
+`/rajada` repetida até haver `SUBREPLICADO`, R = 3, quotas: A 150 000, B 300 000, C 6 000 000, D 1 200 000 bytes. Ocupação final lida do ArquivoCheck (secção 3).
+
+| α | Registos | Chunks | A (chunks · ocupação) | B | C | D | Desvio-padrão | Chunks `< R` / `= R` |
+|---|---|---|---|---|---|---|---|---|
+| 0 | 1600 | 15 | 2 · 54,63 % | 6 · 73,76 % | 15 · 12,36 % | 15 · 61,80 % | 23,13 p.p. | 7 / 8 |
+| 1 | 1200 | 9 | 1 · 43,70 % | 4 · 72,38 % | 9 · 9,35 % | 9 · 46,77 % | 22,42 p.p. | 4 / 5 |
+| 2 | 1200 | 10 | 2 · 51,90 % | 4 · 69,65 % | 10 · 9,42 % | 10 · 47,12 % | 21,94 p.p. | 4 / 6 |
+
+(Saídas completas em `resultados/auditorias-11b.txt`; o log do líder com α = 2 mostra `SUBREPLICADO … 2/3` e `DESISTIU` nos chunks LSN 511–954 e 955–1102.)
+
+**Leitura.** Com 4 réplicas e R = 3, cada chunk fica em 3 das 4, por isso C e D (as de maior espaço livre) têm quase todos os chunks em qualquer α. A (150 kB) e B (300 kB) enchem depressa: quando `livre < tamanho + MARGEM_BYTES` (64 KiB) deixam de ser candidatas e os chunks seguintes só têm C e D → 2/3 cópias → `SUBREPLICADO` e `DESISTIU` após `MAX_RONDAS` (daí os chunks `< R` no fim). O desvio-padrão desce ligeiramente com α (23,1 → 22,4 → 21,9 p.p.) mas a diferença é pequena e o efeito de α fica amortecido por `MARGEM_BYTES` e pela grande heterogeneidade das quotas (a percentagem de ocupação depende sobretudo da quota, não do α). Não é uma demonstração limpa de α; a demonstração de α está na distribuição estatística da E2-03 (experiência 5: 25/25/25/25 % com α = 0; 40/10/20/30 % com α = 1).
 
 ## 13.4 Falhas injetadas
 
@@ -299,6 +310,9 @@ Ver os números medidos nas três execuções (α = 0, 1, 2) e o desvio-padrão 
 | 5 | `tpf.falha.primeiroManifesto` (líder) | `recuperarTudo` aceita o primeiro manifesto (pode ser o antigo) → catálogo desatualizado | `MANIFESTO_ESCOLHIDO`, registos em falta |
 | 6 | `tpf.falha.nonceZero` (líder) | nonce repetido: com GCM quebra a confidencialidade/autenticidade | revisão dos `.hdr` (nonce igual) |
 
+## 13.5 Execução final do ArquivoCheck
+`java -cp tpf-lider\target\classes tpf.ArquivoCheck tpf-lider\dados replicas\dados-A replicas\dados-B replicas\dados-C replicas\dados-D` (execução α = 1: 1200 registos aceites, 1200 presentes, 1200 duráveis com cópia recuperável): **registos duráveis perdidos: 0 · ocorrências de texto em claro: 0 · RESULTADO: OK**. Nonces repetidos entre chunks: 0 (23 `.hdr`).
+
 ---
 
 # Questões de reflexão — E2-04
@@ -307,7 +321,7 @@ Ver os números medidos nas três execuções (α = 0, 1, 2) e o desvio-padrão 
 As réplicas só têm blobs cifrados nomeados por hash: não sabem a que intervalo de LSN pertencem, quais fazem parte do arquivo, em que ordem, nem quantas cópias deviam existir. O catálogo (guardado também como manifesto) é o único mapa LSN → chunk → réplicas. Só com chunks, e mesmo tendo a `master.key`, o líder teria de abrir todos os blobs às cegas, não distinguiria chunks válidos de órfãos (apagados, de rondas falhadas) nem saberia que um chunk desapareceu de todas as réplicas, e perdia o estado (`DURAVEL`/`SELADO`, R). O manifesto dá o conjunto autoritativo; o inventário só complementa o que mudou depois.
 
 **2. Na Figura 4, o que acontece a c1 quando A regressa em t = 62 s com o manifesto v1? Porque é que v1 é ignorado e o que garante que uma réplica não forja um manifesto?**
-*(Confirmar com a figura do enunciado, que não consta do texto que analisámos.)* A regressa e envia `INVENTARIO`: o líder compara com o catálogo; se c1 já tem R cópias, a de A é excesso e vai `DELETE` à réplica com menos espaço; se A tinha uma cópia que o catálogo já não lista, é apagada como desconhecida. O manifesto v1 é ignorado porque a recuperação escolhe a **versão mais alta que autentica**, e as outras réplicas têm uma versão superior (a versão também viaja no `HB`, e o líder só publica versões acima das das réplicas). Uma réplica não consegue forjar um manifesto porque não tem a `master.key`: o GCM autentica o conteúdo e a `aad` (`tpf-v1`+versão de chave+salt+nonce); sem a chave, a tag falha. Pode, no máximo, devolver um manifesto antigo autêntico — daí a regra da versão mais alta.
+Na Figura 4 (parte 3), A esteve morta e regressa a t = 62 s com `manifesto.bin` v1, mas ainda com c1 (e c2, c3) no disco. Enquanto esteve em baixo, o reconciliador reparou c1 para outra réplica, por isso o catálogo v2 já lista c1 em 3 réplicas. O `INVENTARIO` de A diz que também tem c1: `onInventario` acrescenta essa cópia ao catálogo (o chunk é conhecido) e c1 fica com **4 cópias > R**; o reconciliador regista `EXCESSO`, envia `DELETE` à réplica com menos espaço livre (B, na figura) e, como o catálogo mudou, publica o manifesto v3. O v1 de A é ignorado porque a recuperação escolhe a **versão mais alta que autentica** (v2, nas outras três); A fica com v1 até receber v3 (o `HB` de A anuncia `versaoManifesto = 1`, por isso o líder sabe que está desatualizada). Uma réplica não consegue forjar um manifesto porque não tem a `master.key`: o GCM autentica o conteúdo e a `aad` (`tpf-v1` + versão de chave + salt + nonce) e uma adulteração falha a tag; o hash também tem de coincidir com o `chunkId`. O máximo que pode fazer é devolver um manifesto antigo **autêntico**, como A com v1, e a regra da versão mais alta neutraliza isso.
 
 **3. Que informação dá o manifesto v3 a uma réplica que o guarda?**
 Apenas texto cifrado (AES-256-GCM, chave derivada da `master.key` que a réplica não tem), o seu hash, a versão (em claro, inteiro), e o tamanho (aproximado, por causa do padding a `PAD_BYTES`). Não revela chunks, LSN, nem quem guarda o quê; só que existe um manifesto e, pelo tamanho/versão, uma noção grosseira do tamanho do catálogo e do ritmo de alterações. Coerente com o zero-knowledge: a réplica trata o manifesto como mais um blob.
