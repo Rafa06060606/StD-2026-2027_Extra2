@@ -1,3 +1,16 @@
 target/
+out/
 *.class
-
+.idea/
+*.iml
+dados-*/
+replicas/
+tpf-lider/dados/
+eventos-*.txt
+*.antes.txt
+*.bak
+*.bak-*
+replicas.txt
+master.key
+chave.priv
+chave.pub
